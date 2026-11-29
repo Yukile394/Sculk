@@ -6,12 +6,15 @@ import dev.sculk.module.Module;
 import dev.sculk.module.setting.BooleanSetting;
 import dev.sculk.module.setting.ModeSetting;
 import dev.sculk.module.setting.NumberSetting;
+import dev.sculk.util.Friends;
 import dev.sculk.util.NsrInventoryUtil;
 import dev.sculk.util.NsrRotationUtil;
 import dev.sculk.util.RotationManager;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.decoration.ArmorStandEntity;
 import net.minecraft.item.Items;
 import net.minecraft.util.Hand;
 import net.minecraft.util.math.MathHelper;
@@ -61,9 +64,10 @@ public final class ElytraTarget extends Module {
          return;
       }
 
-      LivingEntity target = aura.getTarget();
+      Entity current = aura.currentTarget();
+      LivingEntity target = current instanceof LivingEntity living && living.isAlive() ? living : null;
       if (target == null) {
-         target = aura.findChaseTarget(this.chaseDistance.getValue());
+         target = this.findChaseTarget(client, player, this.chaseDistance.getValue());
       }
 
       if (target == null) {
@@ -102,6 +106,25 @@ public final class ElytraTarget extends Module {
             this.fireworkTicks = 0;
          }
       }
+   }
+
+   private LivingEntity findChaseTarget(MinecraftClient client, ClientPlayerEntity player, double range) {
+      double rangeSq = range * range;
+      LivingEntity best = null;
+      double bestSq = Double.MAX_VALUE;
+      for (Entity e : client.world.getEntities()) {
+         if (!(e instanceof LivingEntity living) || e == player || !e.isAlive() || e.isSpectator() || e instanceof ArmorStandEntity || Friends.isAlly(e)) {
+            continue;
+         }
+
+         double d = player.squaredDistanceTo(e);
+         if (d <= rangeSq && d < bestSq) {
+            best = living;
+            bestSq = d;
+         }
+      }
+
+      return best;
    }
 
    private void triggerFirework(MinecraftClient client, ClientPlayerEntity player) {
