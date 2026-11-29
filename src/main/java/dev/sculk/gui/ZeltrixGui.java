@@ -275,4 +275,4 @@ public final class ZeltrixGui extends Screen {
    public boolean shouldPause() {
       return false;
    }
-               }
+}
