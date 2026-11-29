@@ -174,6 +174,7 @@ public final class ZeltrixGui extends Screen {
 
       float creditX = ((float)this.width - (float)Fonts.width(CREDIT, true)) / 2.0F;
       Fonts.draw(context, CREDIT, creditX, (float)this.height - 13.0F, Theme.ACCENT, true);
+      Fonts.draw(context, "Font: " + Fonts.modeLabel() + "  [F9]", 12.0F, (float)this.height - 13.0F, Theme.scaleAlpha(Theme.GUI_TEXT_DIM, this.fade));
    }
 
    public boolean mouseClicked(double mouseX, double mouseY, int button) {
@@ -232,6 +233,10 @@ public final class ZeltrixGui extends Screen {
       } else if (keyCode == 70 && (modifiers & 2) != 0) {
          this.searchField.focus();
          return true;
+      } else if (keyCode == 298) {
+         // F9: cycle the font mode (AUTO / VANILLA / SF). Works even when the SF font renders no text at all.
+         Fonts.cycleMode();
+         return true;
       } else if (keyCode == 256) {
          this.close();
          return true;
@@ -270,4 +275,4 @@ public final class ZeltrixGui extends Screen {
    public boolean shouldPause() {
       return false;
    }
-}
+               }
