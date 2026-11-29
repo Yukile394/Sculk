@@ -74,10 +74,12 @@ public final class Fonts {
             return Mode.valueOf(Files.readString(path, StandardCharsets.UTF_8).trim().toUpperCase());
          }
       } catch (Throwable ignored) {
-         // unreadable or garbage config: fall through to AUTO
+         // unreadable or garbage config: fall through to the default
       }
 
-      return Mode.AUTO;
+      // No saved choice: vanilla is the safe default. The SF font draws invisible text on some devices (mobile
+      // launchers such as Moho/Pojav) and the probe cannot always tell, so SF is opt-in (F9 or sculk_font.txt = SF).
+      return Mode.VANILLA;
    }
 
    private static void saveMode() {
