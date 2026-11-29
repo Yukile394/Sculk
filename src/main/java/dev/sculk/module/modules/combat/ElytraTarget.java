@@ -59,12 +59,19 @@ public final class ElytraTarget extends Module {
          return;
       }
 
+      NsrAttackAura attack = SculkClient.get(NsrAttackAura.class);
       Aura aura = SculkClient.get(Aura.class);
-      if (aura == null || !aura.isEnabled()) {
+      boolean attackOn = attack != null && attack.isEnabled();
+      boolean auraOn = aura != null && aura.isEnabled();
+      if (!attackOn && !auraOn) {
          return;
       }
 
-      Entity current = aura.currentTarget();
+      Entity current = attackOn ? attack.currentTarget() : null;
+      if (current == null && auraOn) {
+         current = aura.currentTarget();
+      }
+
       LivingEntity target = current instanceof LivingEntity living && living.isAlive() ? living : null;
       if (target == null) {
          target = this.findChaseTarget(client, player, this.chaseDistance.getValue());
