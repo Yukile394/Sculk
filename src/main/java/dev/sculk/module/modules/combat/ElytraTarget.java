@@ -1,244 +1,125 @@
 package dev.sculk.module.modules.combat;
 
-import com.mojang.blaze3d.platform.GlStateManager.DstFactor;
-import com.mojang.blaze3d.platform.GlStateManager.SrcFactor;
-import com.mojang.blaze3d.systems.RenderSystem;
 import dev.sculk.SculkClient;
 import dev.sculk.module.Category;
 import dev.sculk.module.Module;
 import dev.sculk.module.setting.BooleanSetting;
+import dev.sculk.module.setting.ModeSetting;
 import dev.sculk.module.setting.NumberSetting;
-import dev.sculk.module.setting.Setting;
-import net.minecraft.client.render.BufferBuilder;
-import net.minecraft.client.render.BufferRenderer;
-import net.minecraft.client.render.GameRenderer;
-import net.minecraft.client.render.Tessellator;
-import net.minecraft.client.render.VertexFormat.DrawMode;
-import net.minecraft.client.render.VertexFormats;
-import net.minecraft.client.util.math.MatrixStack;
-import net.minecraft.entity.Entity;
+import dev.sculk.util.NsrInventoryUtil;
+import dev.sculk.util.NsrRotationUtil;
+import dev.sculk.util.RotationManager;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.entity.LivingEntity;
-import net.minecraft.util.math.Box;
+import net.minecraft.item.Items;
+import net.minecraft.util.Hand;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
-import org.joml.Matrix4f;
 
 /**
- * ElytraTarget, ported from Tera Client (Aura.ElytraTarget).
- * While you and the Aura target both glide, the target hitbox is moved forward along its velocity by Predict blocks
- * (scaled by how much of its recent top speed it still has). Aura then aims, ray-checks and range-checks against that
- * predicted box. SharpRot forces Aura's HvH rotation while gliding, and Aura snaps onto the predicted centre when the
- * smoothed aim is not on the box yet.
+ * ElytraTarget, ported from Nursultan (nursultan.fabric.module.movement.ElytraTarget) to Fabric 1.21.1 / Yarn.
+ * While gliding with Aura enabled it steers towards the Aura target (or the best entity inside Chase Distance),
+ * optionally aiming ahead of it (Outrun), and fires rockets (Smart / Delay). Needs Aura enabled.
+ * When Aura already holds a silent rotation, Aura's aim steers the flight and only the rocket logic of this module runs.
  */
 public final class ElytraTarget extends Module {
-   private static final double DECAY_PER_MS = Math.pow(0.99, 0.02);
-   private static final double MIN_PREDICT_SPEED = 0.45;
+   public enum Firework { None, Smart, Delay }
 
-   private final NumberSetting predict = new NumberSetting("Predict", 2.0, 0.5, 6.0, 0.1);
-   private final BooleanSetting sharpRot = new BooleanSetting("SharpRot", true);
-   private final BooleanSetting visual = new BooleanSetting("Visual", true);
-   private final NumberSetting red = new NumberSetting("Red", 0.0, 0.0, 255.0, 1.0).visibleWhen(() -> this.visual.get());
-   private final NumberSetting green = new NumberSetting("Green", 255.0, 0.0, 255.0, 1.0).visibleWhen(() -> this.visual.get());
-   private final NumberSetting blue = new NumberSetting("Blue", 200.0, 0.0, 255.0, 1.0).visibleWhen(() -> this.visual.get());
-   private final NumberSetting alpha = new NumberSetting("Alpha", 100.0, 10.0, 255.0, 1.0).visibleWhen(() -> this.visual.get());
-   private final BooleanSetting debug = new BooleanSetting("Debug", false).describe("Shows why the predicted box is (not) active");
-   private volatile Box cachedBox;
-   private double maxSpeedSeen;
-   private long lastTickMs;
-   private int trackedId = Integer.MIN_VALUE;
-   private Vec3d lastPos;
-   private Vec3d measuredVelocity = Vec3d.ZERO;
-   private int debugTicks;
+   private final NumberSetting chaseDistance = new NumberSetting("ChaseDistance", 50.0, 10.0, 100.0, 5.0).describe("Maximum distance to chase a target");
+   private final ModeSetting<Firework> useFirework = new ModeSetting<>("UseFirework", Firework.Smart).describe("When to fire rockets");
+   private final BooleanSetting outrun = new BooleanSetting("Outrun", true).describe("Aim ahead of the target's movement");
+   private final NumberSetting overshoot = new NumberSetting("Overshoot", 5.0, 0.0, 6.0, 1.0)
+      .describe("How many ticks of target movement to lead")
+      .visibleWhen(() -> this.outrun.get());
+   private final NumberSetting delayTicks = new NumberSetting("DelayTicks", 20.0, 2.0, 60.0, 1.0)
+      .describe("Ticks between rockets")
+      .visibleWhen(() -> this.useFirework.is(Firework.Delay));
+
+   private int fireworkTicks;
 
    public ElytraTarget() {
-      super("ElytraTarget", "Predicts the Aura target's hitbox while you both glide (Tera Client port)", Category.COMBAT);
-      this.addSettings(new Setting[]{this.predict, this.sharpRot, this.visual, this.red, this.green, this.blue, this.alpha, this.debug});
-   }
-
-   public boolean sharpRot() {
-      return this.sharpRot.get();
-   }
-
-   public Box getPredictedBox() {
-      return this.cachedBox;
+      super("ElytraTarget", "Chases the Aura target while gliding and fires rockets (Nursultan port)", Category.COMBAT);
+      this.addSettings(this.chaseDistance, this.useFirework, this.outrun, this.overshoot, this.delayTicks);
    }
 
    @Override
    public void onEnable() {
-      this.reset();
+      this.fireworkTicks = 0;
    }
 
-   @Override
-   public void onDisable() {
-      this.reset();
-   }
-
-   private void reset() {
-      this.cachedBox = null;
-      this.maxSpeedSeen = 0.0;
-      this.lastTickMs = 0L;
-      this.trackedId = Integer.MIN_VALUE;
-      this.lastPos = null;
-      this.measuredVelocity = Vec3d.ZERO;
-   }
-
-   /**
-    * Other players' getVelocity() stays (almost) zero on the client, the server does not stream it. The speed is therefore
-    * measured from the position change per tick and the larger of the two is used.
-    */
-   private Vec3d velocityOf(Entity target) {
-      Vec3d pos = target.getPos();
-      if (target.getId() != this.trackedId || this.lastPos == null) {
-         this.trackedId = target.getId();
-         this.lastPos = pos;
-         this.measuredVelocity = Vec3d.ZERO;
-         return target.getVelocity();
-      }
-
-      Vec3d delta = pos.subtract(this.lastPos);
-      this.lastPos = pos;
-      this.measuredVelocity = this.measuredVelocity.multiply(0.4).add(delta.multiply(0.6));
-      Vec3d reported = target.getVelocity();
-      return reported.lengthSquared() > this.measuredVelocity.lengthSquared() ? reported : this.measuredVelocity;
-   }
-
-   /** Both the player and the given target are gliding and the target is alive. */
-   public boolean isActive(Entity target) {
-      if (!this.isEnabled() || this.mc == null || this.mc.player == null || this.mc.world == null) {
-         return false;
-      }
-
-      return target != null && target.isAlive() && this.mc.player.isFallFlying() && target instanceof LivingEntity living && living.isFallFlying();
-   }
-
-   private Entity auraTarget() {
-      Aura aura = SculkClient.get(Aura.class);
-      return aura != null && aura.isEnabled() ? aura.currentTarget() : null;
-   }
-
-   /** Runs before Aura in module order: refreshes the predicted box from the target's current velocity. */
    @Override
    public void onTick() {
-      if (this.mc == null || this.mc.player == null || this.mc.world == null) {
-         this.cachedBox = null;
+      MinecraftClient client = this.getMC();
+      ClientPlayerEntity player = client.player;
+      if (player == null || client.world == null || !player.isFallFlying() || client.currentScreen != null) {
          return;
       }
 
-      long now = System.currentTimeMillis();
-      double deltaMs = this.lastTickMs == 0L ? 50.0 : Math.min((double)(now - this.lastTickMs), 200.0);
-      this.lastTickMs = now;
-      double decay = Math.pow(DECAY_PER_MS, deltaMs);
-      Entity target = this.auraTarget();
+      Aura aura = SculkClient.get(Aura.class);
+      if (aura == null || !aura.isEnabled()) {
+         return;
+      }
+
+      LivingEntity target = aura.getTarget();
       if (target == null) {
-         this.trackedId = Integer.MIN_VALUE;
-         this.lastPos = null;
+         target = aura.findChaseTarget(this.chaseDistance.getValue());
       }
 
-      Vec3d velocity = target == null ? Vec3d.ZERO : this.velocityOf(target);
-      if (this.debug.get() && ++this.debugTicks >= 20) {
-         this.debugTicks = 0;
-         dev.sculk.render.Toasts.show(String.format(java.util.Locale.ROOT, "ElytraTarget: aura=%b target=%b you=%b them=%b speed=%.2f",
-            SculkClient.get(Aura.class) != null && SculkClient.get(Aura.class).isEnabled(), target != null, this.mc.player.isFallFlying(),
-            target instanceof LivingEntity le && le.isFallFlying(), velocity.length()));
-      }
-
-      if (!this.isActive(target)) {
-         this.maxSpeedSeen *= decay;
-         this.cachedBox = null;
+      if (target == null) {
          return;
       }
 
-      double speedSq = velocity.lengthSquared();
-      if (speedSq < 1.0E-6) {
-         this.maxSpeedSeen *= decay;
-         this.cachedBox = null;
+      double dist = player.distanceTo(target);
+      if (dist > this.chaseDistance.getValue()) {
          return;
       }
 
-      double speed = Math.sqrt(speedSq);
-      this.maxSpeedSeen = Math.max(this.maxSpeedSeen * decay, speed);
-      if (speed < MIN_PREDICT_SPEED) {
-         this.cachedBox = null;
-         return;
+      if (!RotationManager.active()) {
+         Vec3d predicted = target.getPos().add(0.0, target.getHeight() * 0.5, 0.0);
+         if (this.outrun.get()) {
+            predicted = predicted.add(target.getVelocity().multiply(this.overshoot.getValue()));
+         }
+
+         float[] rot = NsrRotationUtil.getRotations(predicted);
+         float yawDiff = MathHelper.wrapDegrees(rot[0] - player.getYaw());
+         float pitchDiff = rot[1] - player.getPitch();
+         float nextYaw = player.getYaw() + MathHelper.clamp(yawDiff, -35.0F, 35.0F);
+         float nextPitch = MathHelper.clamp(player.getPitch() + MathHelper.clamp(pitchDiff, -25.0F, 25.0F), -89.0F, 89.0F);
+         float[] gcd = NsrRotationUtil.applyGCD(player.getYaw(), player.getPitch(), nextYaw, nextPitch);
+         player.setYaw(gcd[0]);
+         player.setPitch(gcd[1]);
       }
 
-      double ratio = this.maxSpeedSeen > 1.0E-9 ? Math.min(speed / this.maxSpeedSeen, 1.0) : 1.0;
-      double distance = this.predict.getValue() * ratio;
-      if (distance < 0.01) {
-         this.cachedBox = null;
-         return;
+      this.fireworkTicks++;
+      if (this.useFirework.is(Firework.Smart)) {
+         if ((player.getVelocity().length() < 1.5 || dist > 15.0) && this.fireworkTicks % 5 == 0) {
+            this.triggerFirework(client, player);
+         }
+      } else if (this.useFirework.is(Firework.Delay)) {
+         if (this.fireworkTicks >= this.delayTicks.getInt()) {
+            this.triggerFirework(client, player);
+            this.fireworkTicks = 0;
+         }
       }
-
-      this.cachedBox = target.getBoundingBox().offset(new Vec3d(velocity.x / speed * distance, velocity.y / speed * distance, velocity.z / speed * distance));
    }
 
-   /** Called every frame from WorldRenderEvents.LAST (see SculkClient). */
-   public void render(MatrixStack stack) {
-      Box box = this.cachedBox;
-      if (!this.visual.get() || box == null || stack == null || this.mc == null || this.mc.gameRenderer == null) {
+   private void triggerFirework(MinecraftClient client, ClientPlayerEntity player) {
+      if (client.interactionManager == null) {
          return;
       }
 
-      Vec3d cam = this.mc.gameRenderer.getCamera().getPos();
-      float x1 = (float)(box.minX - cam.x);
-      float y1 = (float)(box.minY - cam.y);
-      float z1 = (float)(box.minZ - cam.z);
-      float x2 = (float)(box.maxX - cam.x);
-      float y2 = (float)(box.maxY - cam.y);
-      float z2 = (float)(box.maxZ - cam.z);
-      int r = this.red.getInt();
-      int g = this.green.getInt();
-      int b = this.blue.getInt();
-      int fill = this.alpha.getInt() << 24 | r << 16 | g << 8 | b;
-      int line = 0xFF000000 | r << 16 | g << 8 | b;
-      Matrix4f m = stack.peek().getPositionMatrix();
+      if (player.getOffHandStack().getItem() == Items.FIREWORK_ROCKET) {
+         client.interactionManager.interactItem(player, Hand.OFF_HAND);
+         return;
+      }
 
-      RenderSystem.enableBlend();
-      RenderSystem.defaultBlendFunc();
-      RenderSystem.disableCull();
-      RenderSystem.disableDepthTest();
-      RenderSystem.setShader(GameRenderer::getPositionColorProgram);
-
-      BufferBuilder quads = Tessellator.getInstance().begin(DrawMode.QUADS, VertexFormats.POSITION_COLOR);
-      face(quads, m, fill, x1, y1, z1, x2, y1, z1, x2, y1, z2, x1, y1, z2);
-      face(quads, m, fill, x1, y2, z1, x1, y2, z2, x2, y2, z2, x2, y2, z1);
-      face(quads, m, fill, x1, y1, z1, x1, y2, z1, x2, y2, z1, x2, y1, z1);
-      face(quads, m, fill, x1, y1, z2, x2, y1, z2, x2, y2, z2, x1, y2, z2);
-      face(quads, m, fill, x1, y1, z1, x1, y1, z2, x1, y2, z2, x1, y2, z1);
-      face(quads, m, fill, x2, y1, z1, x2, y2, z1, x2, y2, z2, x2, y1, z2);
-      BufferRenderer.drawWithGlobalProgram(quads.end());
-
-      RenderSystem.lineWidth(2.0F);
-      BufferBuilder lines = Tessellator.getInstance().begin(DrawMode.DEBUG_LINES, VertexFormats.POSITION_COLOR);
-      edge(lines, m, line, x1, y1, z1, x2, y1, z1);
-      edge(lines, m, line, x2, y1, z1, x2, y1, z2);
-      edge(lines, m, line, x2, y1, z2, x1, y1, z2);
-      edge(lines, m, line, x1, y1, z2, x1, y1, z1);
-      edge(lines, m, line, x1, y2, z1, x2, y2, z1);
-      edge(lines, m, line, x2, y2, z1, x2, y2, z2);
-      edge(lines, m, line, x2, y2, z2, x1, y2, z2);
-      edge(lines, m, line, x1, y2, z2, x1, y2, z1);
-      edge(lines, m, line, x1, y1, z1, x1, y2, z1);
-      edge(lines, m, line, x2, y1, z1, x2, y2, z1);
-      edge(lines, m, line, x2, y1, z2, x2, y2, z2);
-      edge(lines, m, line, x1, y1, z2, x1, y2, z2);
-      BufferRenderer.drawWithGlobalProgram(lines.end());
-
-      RenderSystem.lineWidth(1.0F);
-      RenderSystem.blendFunc(SrcFactor.SRC_ALPHA, DstFactor.ONE_MINUS_SRC_ALPHA);
-      RenderSystem.enableCull();
-      RenderSystem.enableDepthTest();
-      RenderSystem.disableBlend();
-   }
-
-   private static void face(BufferBuilder b, Matrix4f m, int color, float ax, float ay, float az, float bx, float by, float bz, float cx, float cy, float cz, float dx, float dy, float dz) {
-      b.vertex(m, ax, ay, az).color(color);
-      b.vertex(m, bx, by, bz).color(color);
-      b.vertex(m, cx, cy, cz).color(color);
-      b.vertex(m, dx, dy, dz).color(color);
-   }
-
-   private static void edge(BufferBuilder b, Matrix4f m, int color, float ax, float ay, float az, float bx, float by, float bz) {
-      b.vertex(m, ax, ay, az).color(color);
-      b.vertex(m, bx, by, bz).color(color);
+      int slot = NsrInventoryUtil.findItemInHotbar(Items.FIREWORK_ROCKET);
+      if (slot != -1) {
+         int previous = player.getInventory().selectedSlot;
+         player.getInventory().selectedSlot = slot;
+         client.interactionManager.interactItem(player, Hand.MAIN_HAND);
+         player.getInventory().selectedSlot = previous;
+      }
    }
 }
