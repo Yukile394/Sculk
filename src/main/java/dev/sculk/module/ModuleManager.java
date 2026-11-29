@@ -8,6 +8,7 @@ import dev.sculk.module.modules.client.SoundsModule;
 import dev.sculk.module.modules.combat.AutoFirework;
 import dev.sculk.module.modules.combat.ElytraBooster;
 import dev.sculk.module.modules.combat.Aura;
+import dev.sculk.module.modules.combat.NsrAttackAura;
 import dev.sculk.module.modules.combat.AutoTotem;
 import dev.sculk.module.modules.misc.Nuker;
 import dev.sculk.module.modules.render.Fullbright;
@@ -199,6 +200,7 @@ public final class ModuleManager {
       MODULAR.add(new NoVelocity());
       MODULAR.add(new Criticals());
       MODULAR.add(new Aura());
+      MODULAR.add(new NsrAttackAura());
       MODULAR.add(new AutoTotem());
       MODULAR.add(new ElytraTarget());
       MODULAR.add(new Nuker());
