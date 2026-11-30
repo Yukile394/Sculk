@@ -79,4 +79,17 @@ public final class Fps15 extends Module {
          this.setEnabled(false);
       }
    }
+
+   // Eski ZeltrixGui uyumlulugu (yeni GUI bunlari kullanmaz)
+   public boolean blur() {
+      return false;
+   }
+
+   public boolean fpsBoost() {
+      return true;
+   }
+
+   public boolean snow() {
+      return true;
+   }
 }
