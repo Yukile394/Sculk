@@ -4,14 +4,14 @@ package dev.sculk.gui;
 public final class GuiPalette {
    public static final String[] NAMES = new String[]{"Sculk Purple", "Sculk Cyan", "Crimson Night", "Emerald Dark", "Royal Gold"};
    public static final int TEXT = 0xFFFFFFFF;
-   public static final int INACTIVE_TEXT = 0xAFFFFFFF;
+   public static final int INACTIVE_TEXT = 0xFFD2D2DC;
    public static final int SWITCH_ON = 0xFFBDFF00;
    public static final int SWITCH_OFF = 0xFFFF0000;
 
-   public static int basic = 0xE1131019;
+   public static int basic = 0xF40E0B14;
    public static int outline = 0x32673199;
    public static int fieldActive = 0x3356317F;
-   public static int fieldInactive = 0x0A56397F;
+   public static int fieldInactive = 0x4056397F;
    public static int slider = 0xFF764899;
    public static int btnActive = 0xFF4E3366;
    public static int btnInactive = 0x783B2A4C;
@@ -44,7 +44,8 @@ public final class GuiPalette {
    }
 
    private static void set(int b, int o, int fa, int fi, int s, int ba, int bi, int sb) {
-      basic = b;
+      basic = 0xF4000000 | (b & 0xFFFFFF);
+      fi = 0x40000000 | (fi & 0xFFFFFF);
       outline = o;
       fieldActive = fa;
       fieldInactive = fi;
