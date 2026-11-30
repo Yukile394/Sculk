@@ -12,6 +12,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.EndTick;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import dev.sculk.module.WorldRenderable;
 import dev.sculk.module.modules.render.TargetEsp;
 import net.minecraft.client.render.RenderTickCounter;
 
@@ -51,6 +52,19 @@ public class SculkClient implements ClientModInitializer {
       }
 
       WorldRenderEvents.LAST.register(context -> {
+         net.minecraft.client.util.math.MatrixStack worldStack = context.matrixStack();
+         if (worldStack != null) {
+            float worldDelta = net.minecraft.client.MinecraftClient.getInstance().getRenderTickCounter().getTickDelta(true);
+            for (Module module : modules()) {
+               if (module.isEnabled() && module instanceof WorldRenderable renderable) {
+                  try {
+                     renderable.renderWorld(worldStack, worldDelta);
+                  } catch (RuntimeException ex) {
+                     module.setEnabledSilently(false);
+                  }
+               }
+            }
+         }
          TargetEsp esp = get(TargetEsp.class);
          if (esp != null && esp.isEnabled()) {
             esp.render(context.matrixStack(), net.minecraft.client.MinecraftClient.getInstance().getRenderTickCounter().getTickDelta(true));
