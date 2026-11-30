@@ -1,73 +1,102 @@
 package dev.sculk.gui;
 
 import dev.sculk.SculkClient;
-import dev.sculk.gui.zx.Zx;
-import dev.sculk.gui.zx.ZxFriendsPanel;
+import dev.sculk.gui.ui.ToolView;
+import dev.sculk.gui.ui.Ui;
 import dev.sculk.module.modules.client.Fps25;
-import dev.sculk.gui.zx.ZxBackdrop;
-import dev.sculk.gui.zx.ZxPanel;
+import dev.sculk.render.Fonts;
+import dev.sculk.render.Gfx;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.text.Text;
 
-/** Stand alone ZeltrixWare friends window. */
+/** Stand alone friends window, same look as the click GUI. */
 public final class FriendsScreen extends Screen {
-   private ZxFriendsPanel panel;
+   private final ToolView.Friend view = new ToolView.Friend();
+   private float x;
+   private float y;
+   private float w;
+   private float h;
 
    public FriendsScreen() {
       super(Text.literal("Friends"));
    }
 
+   @Override
    protected void init() {
-      this.panel = new ZxFriendsPanel(((float)this.width - ZxPanel.WIDTH) / 2.0F, Math.max(20.0F, (float)this.height / 2.0F - 110.0F));
-      Zx.search = "";
+      Ui.clearFocus();
    }
 
    @Override
    public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {
    }
 
+   @Override
    public void render(DrawContext context, int mouseX, int mouseY, float delta) {
-      Zx.frame();
-      ZxBackdrop.render(context, this.width, this.height, mouseX, 1.0F);
-      this.panel.render(context, mouseX, mouseY);
+      try {
+         Ui.frame();
+         Fonts.housekeeping();
+         this.w = Math.min(260.0F, (float)this.width - 8.0F);
+         this.h = Math.min(250.0F, (float)this.height - 8.0F);
+         this.x = Math.round(((float)this.width - this.w) / 2.0F);
+         this.y = Math.round(((float)this.height - this.h) / 2.0F);
+         Gfx.begin(context);
+         Gfx.rect(0.0F, 0.0F, (float)this.width, (float)this.height, 0x6B000000);
+         Gfx.rrect(this.x, this.y, this.w, this.h, 4, Ui.WINDOW);
+         Gfx.border(this.x, this.y, this.w, this.h, 4, Ui.LINE_STRONG);
+         Gfx.rect(this.x + 12.0F, this.y + 15.0F, 4.0F, 4.0F, Ui.accent);
+         Gfx.text("Friends", this.x + 22.0F, this.y + 12.0F, Ui.TEXT, Fonts.SEMIBOLD);
+         Gfx.rect(this.x, this.y + 30.0F, this.w, 1.0F, Ui.LINE);
+         this.view.render(this.x + 12.0F, this.y + 40.0F, this.w - 24.0F, this.h - 52.0F, mouseX, mouseY, true);
+         Gfx.flush();
+      } catch (Throwable error) {
+         Gfx.reset();
+      }
    }
 
+   @Override
    public boolean mouseClicked(double mouseX, double mouseY, int button) {
-      Zx.clearFocus();
-      return this.panel.click((int)mouseX, (int)mouseY, button) || super.mouseClicked(mouseX, mouseY, button);
-   }
+      Ui.clearFocus();
+      try {
+         this.view.click((int)mouseX, (int)mouseY, button);
+      } catch (Throwable ignored) {
+         // ignore
+      }
 
-   public boolean mouseReleased(double mouseX, double mouseY, int button) {
-      this.panel.release();
-      return super.mouseReleased(mouseX, mouseY, button);
-   }
-
-   public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double amount) {
-      this.panel.scrollBy((float)(amount * 15.0));
       return true;
    }
 
+   @Override
+   public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double amount) {
+      this.view.wheel(amount);
+      return true;
+   }
+
+   @Override
    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-      if (Zx.focus != null && Zx.focus.key(keyCode)) {
+      if (Ui.focus != null && Ui.focus.key(keyCode, modifiers)) {
          return true;
-      } else if (keyCode == 256) {
+      }
+
+      if (keyCode == 256) {
          this.close();
          return true;
-      } else {
-         return super.keyPressed(keyCode, scanCode, modifiers);
       }
+
+      return super.keyPressed(keyCode, scanCode, modifiers);
    }
 
+   @Override
    public boolean charTyped(char chr, int modifiers) {
-      if (Zx.focus != null) {
-         Zx.focus.chr(chr);
+      if (Ui.focus != null) {
+         Ui.focus.chr(chr);
          return true;
-      } else {
-         return super.charTyped(chr, modifiers);
       }
+
+      return super.charTyped(chr, modifiers);
    }
 
+   @Override
    public void close() {
       Fps25 module = SculkClient.get(Fps25.class);
       if (module != null && module.isEnabled()) {
@@ -77,14 +106,16 @@ public final class FriendsScreen extends Screen {
       }
    }
 
+   @Override
    public void removed() {
-      Zx.clearFocus();
+      Ui.clearFocus();
       Fps25 module = SculkClient.get(Fps25.class);
       if (module != null) {
          module.onScreenClosed();
       }
    }
 
+   @Override
    public boolean shouldPause() {
       return false;
    }

@@ -51,8 +51,8 @@ Bootstrap'i `force` ile tekrar çalıştırmak `src/main/java` içindeki elle d�
 - Kalın yazı: sf_bold.ttf oyunda kutu (eksik glyph) gösterdiği için kalın yazılar artık SF Medium + vanilla bold stiliyle çizilir.
 - ElytraBooster (Combat): Aura hedefi ve Auto Firework ile birlikte çalışır. Mesafeye göre Approach / Strike / Lead evreleri, roketi bir önceki bitmeden yeniden atma, yanlış yöne roket atmama, Overtake ile hedefin önüne geçme. Modlar: Physics (sadece roket), Emulate (ek vanilla roket adımı), Raw (düz itki). Sunucu pozisyon düzeltmesinde (setback) Emulate/Raw hız sınırını kendi öğrenir ve geri çekilir. Debug ayarı saniyede bir durum satırı verir.
 
-- Aura, AutoTotem, ElytraTarget ve Velocity, Nursultan'dan (nsrcyeni, 1.16.5) 1.21.1 / Yarn'a portlandi; eski Tera Aura / AutoTotem ve eski Velocity kaldirildi. Hepsi Combat kategorisinde.
-  - Aura: AttackRadius, AimType (Grim / FunTime / Matrix / Smooth / Snap), PriorityBy, PlayersOnly, OnlyCrits, SilentAim, MoveFix, ShieldBreaker, ResetSprint, ThroughWalls. SilentAim RotationManager uzerinden calisir. AntiBot ve ShowTarget portlanmadi (Target ESP modulu hedefi cizer).
-  - AutoTotem: Health, CrystalCheck, FallCheck, ElytraCheck.
-  - ElytraTarget: ChaseDistance, UseFirework (None / Smart / Delay), Outrun, Overshoot, DelayTicks. Aura acik olmali.
-  - Velocity: Type (Cancel / Grim, orijinalde de ayni davranis), Explosions. Knockback Mixin6, patlama itmesi Mixin7 uzerinden iptal edilir (patlamanin blok hasari / parcacigi korunur).
+- ClickGUI sifirdan yeniden yazildi (`gui/SculkGui.java`, `gui/ui/*`): sol kategori listesi, ortada modul gridi, sagda secili modulun ayar paneli, arama (Ctrl+F veya dogrudan yazmaya basla), Friends / Configs sekmeleri. Sol tik ac/kapat, sag tik ayarlar, orta tik bind.
+- Yeni `ColorSetting` (HSV secici). ClickGUI ayarlari: Accent, Dim, Background Art, Art Opacity, Animations, Descriptions.
+- Font: Inter (Regular / Medium / SemiBold) bitmap olarak gomulu (`assets/sculk/font/inter_*`), FreeType gerektirmez. Yuklenemezse vanilla fonta duser. F9 = AUTO / VANILLA / CUSTOM.
+- Arka plan gorseli: `assets/sculk/textures/gui/alya.png` veya `config/sculk/background.png|jpg`. Bir kez yuklenir, texture olarak cache'lenir, hata olursa gorselsiz devam eder.
+- Kar, blur ve Zeltrix paneli kaldirildi. Cizim `render/Gfx.java` ile tek batch.
