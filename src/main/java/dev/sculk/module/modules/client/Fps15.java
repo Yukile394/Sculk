@@ -10,26 +10,31 @@ import dev.sculk.module.setting.NumberSetting;
 import dev.sculk.module.setting.Setting;
 
 public final class Fps15 extends Module {
-   private final ColorSetting accent = new ColorSetting("Accent", 0x8A7AE8).describe("Highlight colour of the interface");
-   private final NumberSetting dim = new NumberSetting("Dim", 42.0, 0.0, 80.0, 1.0).describe("How much the game behind the GUI is darkened");
-   private final BooleanSetting background = new BooleanSetting("Background Art", true).describe("Character illustration inside the window");
-   private final NumberSetting imageOpacity = new NumberSetting("Art Opacity", 55.0, 10.0, 100.0, 1.0).describe("Strength of the illustration");
-   private final BooleanSetting animations = new BooleanSetting("Animations", true).describe("Short open and close fade");
-   private final BooleanSetting descriptions = new BooleanSetting("Descriptions", true).describe("Show module and setting descriptions in the footer");
+   private final BooleanSetting dim = new BooleanSetting("Background Dim", true).describe("Darken the game behind the GUI");
+   private final BooleanSetting background = new BooleanSetting("Background Art", true).describe("Character illustration behind the panels");
+   private final NumberSetting imageOpacity = new NumberSetting("Art Opacity", 70.0, 10.0, 100.0, 1.0).describe("Strength of the illustration");
+   private final BooleanSetting colorEditor = new BooleanSetting("Color Editor", false).describe("Theme picker panel");
+   private final BooleanSetting configEditor = new BooleanSetting("Config Manager", false).describe("Save and load configs");
+   private final BooleanSetting friendsPanel = new BooleanSetting("Friends Panel", false).describe("Friends list panel");
+   private final NumberSetting theme = new NumberSetting("Theme", 0.0, 0.0, 4.0, 1.0).visibleWhen(() -> false);
    private boolean closing;
 
    public Fps15() {
       super("ClickGUI", "Opens the sculk interface", Category.CLIENT);
-      this.addSettings(new Setting[]{this.accent, this.dim, this.background, this.imageOpacity, this.animations, this.descriptions});
+      this.addSettings(new Setting[]{this.dim, this.background, this.imageOpacity, this.colorEditor, this.configEditor, this.friendsPanel, this.theme});
       this.key(-1);
    }
 
-   public int accent() {
-      return this.accent.getColor();
+   public int theme() {
+      return this.theme.getInt();
    }
 
-   public float dim() {
-      return this.dim.getFloat() / 100.0F;
+   public void setTheme(int index) {
+      this.theme.setValue((double)index);
+   }
+
+   public boolean dim() {
+      return this.dim.get();
    }
 
    public boolean background() {
@@ -40,12 +45,16 @@ public final class Fps15 extends Module {
       return this.imageOpacity.getFloat() / 100.0F;
    }
 
-   public boolean animations() {
-      return this.animations.get();
+   public boolean colorEditor() {
+      return this.colorEditor.get();
    }
 
-   public boolean descriptions() {
-      return this.descriptions.get();
+   public boolean configEditor() {
+      return this.configEditor.get();
+   }
+
+   public boolean friendsPanel() {
+      return this.friendsPanel.get();
    }
 
    @Override
@@ -80,7 +89,7 @@ public final class Fps15 extends Module {
       }
    }
 
-   // Eski ZeltrixGui uyumlulugu (yeni GUI bunlari kullanmaz)
+   // Eski ZeltrixGui/ClickGuiScreen/PanelScreen uyumlulugu (yeni GUI kullanmaz)
    public boolean blur() {
       return false;
    }
@@ -90,6 +99,10 @@ public final class Fps15 extends Module {
    }
 
    public boolean snow() {
+      return true;
+   }
+
+   public boolean descriptions() {
       return true;
    }
 }

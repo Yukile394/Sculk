@@ -11,51 +11,48 @@ import net.minecraft.client.render.VertexFormats;
 import org.joml.Matrix4f;
 
 /**
- * Immediate-mode 2D drawing for the click GUI.
+ * 2D drawing for the click GUI: anti-aliased rounded rectangles, gradients, lines and atlas text.
  *
- * <p>Shapes are collected into a single quad buffer and text is queued; {@link #flush()} then issues one draw call for
- * all shapes followed by the queued strings. Inside one group every string is therefore drawn above every shape, which
- * is exactly what a flat UI wants, and a whole panel costs one shape draw call instead of one per rectangle.
- * Coordinates are snapped to whole GUI units so edges stay crisp.
+ * <p>Shapes are collected into one triangle buffer and text is queued; {@link #flush()} issues one draw call for all
+ * shapes and then one per font for the text. Inside a group text is always above shapes.
  */
 public final class Gfx {
-   /** Global opacity multiplier (used for the open / close fade). */
+   /** Global opacity multiplier (open / close fade). */
    public static float alpha = 1.0F;
+   /** Size of one physical pixel in the current (scaled) coordinate space; used for the edge feather. */
+   public static float pixel = 0.5F;
+   /** Scale applied to scissor rectangles (the GUI is drawn through a scaling matrix). */
+   public static float scissorScale = 1.0F;
 
-   private static final int TEXT_CAP = 640;
+   private static final int TEXT_CAP = 700;
+   private static final SculkFont[] T_FONT = new SculkFont[TEXT_CAP];
    private static final String[] T_TEXT = new String[TEXT_CAP];
    private static final float[] T_X = new float[TEXT_CAP];
    private static final float[] T_Y = new float[TEXT_CAP];
    private static final int[] T_COLOR = new int[TEXT_CAP];
-   private static final int[] T_WEIGHT = new int[TEXT_CAP];
    private static int textCount;
 
-   /** Corner pixel insets per radius, row 0 is the outermost row. */
-   private static final int[][] INSETS = buildInsets();
+   // scratch path buffers for rounded rectangles (4 corners * up to 13 points)
+   private static final float[] PX = new float[56];
+   private static final float[] PY = new float[56];
+   private static final float[] NX = new float[56];
+   private static final float[] NY = new float[56];
+   private static final float[] QX = new float[56];
+   private static final float[] QY = new float[56];
+   private static final float[] QNX = new float[56];
+   private static final float[] QNY = new float[56];
 
    private static DrawContext ctx;
    private static BufferBuilder buf;
+   private static BufferBuilder textBuf;
    private static Matrix4f matrix;
    private static int scissorDepth;
 
    private Gfx() {
    }
 
-   private static int[][] buildInsets() {
-      int[][] table = new int[8][];
-      for (int r = 0; r < table.length; r++) {
-         table[r] = new int[r];
-         for (int i = 0; i < r; i++) {
-            double dy = r - i - 0.5;
-            table[r][i] = (int)Math.round(r - Math.sqrt(r * r - dy * dy));
-         }
-      }
-
-      return table;
-   }
-
    // ---------------------------------------------------------------------------------------------------------
-   // Frame / group control
+   // Frame control
    // ---------------------------------------------------------------------------------------------------------
 
    public static void begin(DrawContext context) {
@@ -65,9 +62,9 @@ public final class Gfx {
       textCount = 0;
    }
 
-   /** Drops everything queued and unwinds scissors; used after an exception so the next frame starts clean. */
    public static void reset() {
       buf = null;
+      textBuf = null;
       textCount = 0;
       alpha = 1.0F;
       DrawContext context = ctx;
@@ -83,11 +80,6 @@ public final class Gfx {
       }
    }
 
-   public static DrawContext context() {
-      return ctx;
-   }
-
-   /** Draws the queued shapes, then the queued text. */
    public static void flush() {
       if (ctx == null) {
          return;
@@ -105,15 +97,81 @@ public final class Gfx {
          }
       }
 
-      for (int i = 0; i < textCount; i++) {
-         Fonts.draw(ctx, T_TEXT[i], T_X[i], T_Y[i], T_COLOR[i], T_WEIGHT[i]);
-         T_TEXT[i] = null;
-      }
-
-      textCount = 0;
+      flushText();
    }
 
-   /** Flush clipped to a rectangle. */
+   private static void flushText() {
+      if (textCount == 0) {
+         return;
+      }
+
+      try {
+         for (SculkFont font : SculkFont.ALL) {
+            if (!font.ready()) {
+               continue;
+            }
+
+            boolean any = false;
+            for (int i = 0; i < textCount; i++) {
+               if (T_FONT[i] != font) {
+                  continue;
+               }
+
+               if (!any) {
+                  any = true;
+                  textBuf = Tessellator.getInstance().begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_TEXTURE_COLOR);
+               }
+
+               font.emit(SINK, T_TEXT[i], T_X[i], T_Y[i], T_COLOR[i]);
+            }
+
+            if (any) {
+               RenderSystem.enableBlend();
+               RenderSystem.defaultBlendFunc();
+               RenderSystem.setShader(GameRenderer::getPositionTexColorProgram);
+               RenderSystem.setShaderTexture(0, font.texture());
+               try {
+                  BufferRenderer.drawWithGlobalProgram(textBuf.end());
+               } finally {
+                  RenderSystem.disableBlend();
+                  textBuf = null;
+               }
+            }
+         }
+
+         // fonts whose atlas is missing: scaled Inter fallback so the GUI stays readable
+         for (int i = 0; i < textCount; i++) {
+            if (!T_FONT[i].ready()) {
+               float s = T_FONT[i].size / 9.0F;
+               ctx.getMatrices().push();
+               ctx.getMatrices().translate(T_X[i], T_Y[i], 0.0F);
+               ctx.getMatrices().scale(s, s, 1.0F);
+               Fonts.draw(ctx, T_TEXT[i], 0.0F, 0.0F, T_COLOR[i], Fonts.MEDIUM);
+               ctx.getMatrices().pop();
+            }
+         }
+      } finally {
+         for (int i = 0; i < textCount; i++) {
+            T_TEXT[i] = null;
+            T_FONT[i] = null;
+         }
+
+         textCount = 0;
+      }
+   }
+
+   private static final SculkFont.GlyphSink SINK = (x0, y0, x1, y1, u0, v0, u1, v1, color) -> {
+      BufferBuilder b = textBuf;
+      Matrix4f m = matrix;
+      b.vertex(m, x0, y0, 0.0F).texture(u0, v0).color(color);
+      b.vertex(m, x0, y1, 0.0F).texture(u0, v1).color(color);
+      b.vertex(m, x1, y1, 0.0F).texture(u1, v1).color(color);
+      b.vertex(m, x0, y0, 0.0F).texture(u0, v0).color(color);
+      b.vertex(m, x1, y1, 0.0F).texture(u1, v1).color(color);
+      b.vertex(m, x1, y0, 0.0F).texture(u1, v0).color(color);
+   };
+
+   /** Flush clipped to a rectangle given in the scaled coordinate space. */
    public static void flush(float x1, float y1, float x2, float y2) {
       if (ctx == null) {
          return;
@@ -128,7 +186,8 @@ public final class Gfx {
    }
 
    public static void scissor(float x1, float y1, float x2, float y2) {
-      ctx.enableScissor(Math.round(x1), Math.round(y1), Math.round(x2), Math.round(y2));
+      float s = scissorScale;
+      ctx.enableScissor((int)Math.floor(x1 * s), (int)Math.floor(y1 * s), (int)Math.ceil(x2 * s), (int)Math.ceil(y2 * s));
       scissorDepth++;
    }
 
@@ -140,7 +199,7 @@ public final class Gfx {
    }
 
    // ---------------------------------------------------------------------------------------------------------
-   // Colour helpers
+   // Colours
    // ---------------------------------------------------------------------------------------------------------
 
    private static int mul(int color) {
@@ -167,119 +226,178 @@ public final class Gfx {
    }
 
    // ---------------------------------------------------------------------------------------------------------
-   // Shapes
+   // Triangles
    // ---------------------------------------------------------------------------------------------------------
 
-   private static void quad(float x1, float y1, float x2, float y2, int tl, int tr, int br, int bl) {
-      if (x2 <= x1 || y2 <= y1 || matrix == null) {
-         return;
-      }
-
-      if ((tl >>> 24) < 3 && (tr >>> 24) < 3 && (br >>> 24) < 3 && (bl >>> 24) < 3) {
-         return;
-      }
-
+   private static void vert(float x, float y, int c) {
       if (buf == null) {
-         buf = Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
+         buf = Tessellator.getInstance().begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_COLOR);
       }
 
-      buf.vertex(matrix, x1, y1, 0.0F).color(tl);
-      buf.vertex(matrix, x1, y2, 0.0F).color(bl);
-      buf.vertex(matrix, x2, y2, 0.0F).color(br);
-      buf.vertex(matrix, x2, y1, 0.0F).color(tr);
+      buf.vertex(matrix, x, y, 0.0F).color(c);
    }
 
-   /** Solid rectangle. */
+   private static void tri(float x1, float y1, int c1, float x2, float y2, int c2, float x3, float y3, int c3) {
+      if ((c1 >>> 24) < 2 && (c2 >>> 24) < 2 && (c3 >>> 24) < 2) {
+         return;
+      }
+
+      vert(x1, y1, c1);
+      vert(x2, y2, c2);
+      vert(x3, y3, c3);
+   }
+
+   /** Plain rectangle with per-corner colours (top left, top right, bottom right, bottom left). */
+   public static void grad4(float x, float y, float w, float h, int tl, int tr, int br, int bl) {
+      if (w <= 0.0F || h <= 0.0F) {
+         return;
+      }
+
+      int a = mul(tl);
+      int b = mul(tr);
+      int c = mul(br);
+      int d = mul(bl);
+      tri(x, y, a, x + w, y, b, x + w, y + h, c);
+      tri(x, y, a, x + w, y + h, c, x, y + h, d);
+   }
+
    public static void rect(float x, float y, float w, float h, int color) {
-      int c = mul(color);
-      float x1 = (float)Math.round(x);
-      float y1 = (float)Math.round(y);
-      quad(x1, y1, (float)Math.round(x + w), (float)Math.round(y + h), c, c, c, c);
-   }
-
-   /** Rectangle with small pixel-stepped corners (radius 0..7). */
-   public static void rrect(float x, float y, float w, float h, int radius, int color) {
-      int x1 = Math.round(x);
-      int y1 = Math.round(y);
-      int x2 = Math.round(x + w);
-      int y2 = Math.round(y + h);
-      int width = x2 - x1;
-      int height = y2 - y1;
-      if (width <= 0 || height <= 0) {
-         return;
-      }
-
-      int c = mul(color);
-      int r = Math.max(0, Math.min(Math.min(radius, 7), Math.min(width, height) / 2));
-      if (r == 0) {
-         quad((float)x1, (float)y1, (float)x2, (float)y2, c, c, c, c);
-         return;
-      }
-
-      quad((float)x1, (float)(y1 + r), (float)x2, (float)(y2 - r), c, c, c, c);
-      int[] insets = INSETS[r];
-      for (int i = 0; i < r; i++) {
-         int inset = insets[i];
-         quad((float)(x1 + inset), (float)(y1 + i), (float)(x2 - inset), (float)(y1 + i + 1), c, c, c, c);
-         quad((float)(x1 + inset), (float)(y2 - i - 1), (float)(x2 - inset), (float)(y2 - i), c, c, c, c);
-      }
-   }
-
-   /** One pixel outline that follows the same corner shape as {@link #rrect}. */
-   public static void border(float x, float y, float w, float h, int radius, int color) {
-      int x1 = Math.round(x);
-      int y1 = Math.round(y);
-      int x2 = Math.round(x + w);
-      int y2 = Math.round(y + h);
-      int width = x2 - x1;
-      int height = y2 - y1;
-      if (width < 2 || height < 2) {
-         return;
-      }
-
-      int c = mul(color);
-      int r = Math.max(0, Math.min(Math.min(radius, 7), Math.min(width, height) / 2));
-      int[] insets = r == 0 ? new int[0] : INSETS[r];
-      int top = r == 0 ? 0 : insets[0];
-      // top and bottom edges
-      quad((float)(x1 + top), (float)y1, (float)(x2 - top), (float)(y1 + 1), c, c, c, c);
-      quad((float)(x1 + top), (float)(y2 - 1), (float)(x2 - top), (float)(y2), c, c, c, c);
-      // straight side edges
-      quad((float)x1, (float)(y1 + r), (float)(x1 + 1), (float)(y2 - r), c, c, c, c);
-      quad((float)(x2 - 1), (float)(y1 + r), (float)x2, (float)(y2 - r), c, c, c, c);
-      // corner pixels
-      for (int i = 1; i < r; i++) {
-         int inset = insets[i];
-         int span = Math.max(1, insets[i - 1] - inset);
-         quad((float)(x1 + inset), (float)(y1 + i), (float)(x1 + inset + span), (float)(y1 + i + 1), c, c, c, c);
-         quad((float)(x2 - inset - span), (float)(y1 + i), (float)(x2 - inset), (float)(y1 + i + 1), c, c, c, c);
-         quad((float)(x1 + inset), (float)(y2 - i - 1), (float)(x1 + inset + span), (float)(y2 - i), c, c, c, c);
-         quad((float)(x2 - inset - span), (float)(y2 - i - 1), (float)(x2 - inset), (float)(y2 - i), c, c, c, c);
-      }
-   }
-
-   public static void gradV(float x, float y, float w, float h, int top, int bottom) {
-      int t = mul(top);
-      int b = mul(bottom);
-      quad((float)Math.round(x), (float)Math.round(y), (float)Math.round(x + w), (float)Math.round(y + h), t, t, b, b);
+      grad4(x, y, w, h, color, color, color, color);
    }
 
    public static void gradH(float x, float y, float w, float h, int left, int right) {
-      int l = mul(left);
-      int r = mul(right);
-      quad((float)Math.round(x), (float)Math.round(y), (float)Math.round(x + w), (float)Math.round(y + h), l, r, r, l);
+      grad4(x, y, w, h, left, right, right, left);
    }
 
-   /** Four corner colours, clockwise from the top left. */
-   public static void grad4(float x, float y, float w, float h, int tl, int tr, int br, int bl) {
-      quad((float)Math.round(x), (float)Math.round(y), (float)Math.round(x + w), (float)Math.round(y + h), mul(tl), mul(tr), mul(br), mul(bl));
+   public static void gradV(float x, float y, float w, float h, int top, int bottom) {
+      grad4(x, y, w, h, top, top, bottom, bottom);
+   }
+
+   /** Thick line as a quad. */
+   public static void line(float x1, float y1, float x2, float y2, float thickness, int color) {
+      float dx = x2 - x1;
+      float dy = y2 - y1;
+      float len = (float)Math.sqrt(dx * dx + dy * dy);
+      if (len < 0.0001F) {
+         return;
+      }
+
+      float nx = -dy / len * thickness * 0.5F;
+      float ny = dx / len * thickness * 0.5F;
+      int c = mul(color);
+      tri(x1 + nx, y1 + ny, c, x2 + nx, y2 + ny, c, x2 - nx, y2 - ny, c);
+      tri(x1 + nx, y1 + ny, c, x2 - nx, y2 - ny, c, x1 - nx, y1 - ny, c);
+   }
+
+   // ---------------------------------------------------------------------------------------------------------
+   // Rounded rectangles
+   // ---------------------------------------------------------------------------------------------------------
+
+   private static int segments(float r) {
+      return Math.max(2, Math.min(12, (int)Math.ceil(r * 1.2F)));
+   }
+
+   /** Builds the outline of a rounded rectangle; returns the point count. Normals point outwards. */
+   private static int path(float[] px, float[] py, float[] nx, float[] ny, float x, float y, float w, float h, float radius) {
+      float r = Math.max(0.0F, Math.min(radius, Math.min(w, h) * 0.5F));
+      int segs = r < 0.05F ? 1 : segments(r);
+      int n = 0;
+      float[][] centers = new float[][]{{x + w - r, y + r, -90.0F}, {x + w - r, y + h - r, 0.0F}, {x + r, y + h - r, 90.0F}, {x + r, y + r, 180.0F}};
+      for (float[] c : centers) {
+         for (int i = 0; i <= segs; i++) {
+            double rad = Math.toRadians(c[2] + 90.0 * ((double)i / (double)segs));
+            float cs = (float)Math.cos(rad);
+            float sn = (float)Math.sin(rad);
+            px[n] = c[0] + cs * r;
+            py[n] = c[1] + sn * r;
+            nx[n] = cs;
+            ny[n] = sn;
+            n++;
+         }
+      }
+
+      return n;
+   }
+
+   private static void fillPath(float[] px, float[] py, float[] nx, float[] ny, int n, float cx, float cy, int color, boolean feather) {
+      int c = mul(color);
+      if ((c >>> 24) < 2) {
+         return;
+      }
+
+      for (int i = 0; i < n; i++) {
+         int j = (i + 1) % n;
+         tri(cx, cy, c, px[i], py[i], c, px[j], py[j], c);
+      }
+
+      if (feather) {
+         int c0 = c & 0xFFFFFF;
+         float f = pixel * 0.75F;
+         for (int i = 0; i < n; i++) {
+            int j = (i + 1) % n;
+            float ax = px[i] + nx[i] * f;
+            float ay = py[i] + ny[i] * f;
+            float bx = px[j] + nx[j] * f;
+            float by = py[j] + ny[j] * f;
+            tri(px[i], py[i], c, px[j], py[j], c, bx, by, c0);
+            tri(px[i], py[i], c, bx, by, c0, ax, ay, c0);
+         }
+      }
+   }
+
+   /** Anti-aliased filled rounded rectangle. */
+   public static void roundedRect(float x, float y, float w, float h, float r, int color) {
+      if (w <= 0.0F || h <= 0.0F || (mul(color) >>> 24) < 2) {
+         return;
+      }
+
+      int n = path(PX, PY, NX, NY, x, y, w, h, r);
+      fillPath(PX, PY, NX, NY, n, x + w * 0.5F, y + h * 0.5F, color, true);
+   }
+
+   /** Rounded rectangle with a thin border ring and a separate fill (no overlap, so translucent colours stay clean). */
+   public static void roundedRectBorder(float x, float y, float w, float h, float r, float border, int fill, int borderColor) {
+      if (w <= 0.0F || h <= 0.0F) {
+         return;
+      }
+
+      int n = path(PX, PY, NX, NY, x, y, w, h, r);
+      float bw = Math.min(border, Math.min(w, h) * 0.5F);
+      int m = path(QX, QY, QNX, QNY, x + bw, y + bw, w - bw * 2.0F, h - bw * 2.0F, Math.max(0.0F, r - bw));
+      if (m != n) {
+         // degenerate sizes: plain fill
+         fillPath(PX, PY, NX, NY, n, x + w * 0.5F, y + h * 0.5F, fill, true);
+         return;
+      }
+
+      int bc = mul(borderColor);
+      for (int i = 0; i < n; i++) {
+         int j = (i + 1) % n;
+         tri(PX[i], PY[i], bc, PX[j], PY[j], bc, QX[j], QY[j], bc);
+         tri(PX[i], PY[i], bc, QX[j], QY[j], bc, QX[i], QY[i], bc);
+      }
+
+      // soft outer edge of the ring
+      int c0 = bc & 0xFFFFFF;
+      float f = pixel * 0.75F;
+      for (int i = 0; i < n; i++) {
+         int j = (i + 1) % n;
+         float ax = PX[i] + NX[i] * f;
+         float ay = PY[i] + NY[i] * f;
+         float bx = PX[j] + NX[j] * f;
+         float by = PY[j] + NY[j] * f;
+         tri(PX[i], PY[i], bc, PX[j], PY[j], bc, bx, by, c0);
+         tri(PX[i], PY[i], bc, bx, by, c0, ax, ay, c0);
+      }
+
+      fillPath(QX, QY, QNX, QNY, m, x + w * 0.5F, y + h * 0.5F, fill, false);
    }
 
    // ---------------------------------------------------------------------------------------------------------
    // Text
    // ---------------------------------------------------------------------------------------------------------
 
-   public static void text(String text, float x, float y, int color, int weight) {
+   public static void text(SculkFont font, String text, float x, float y, int color) {
       if (text == null || text.isEmpty()) {
          return;
       }
@@ -293,28 +411,15 @@ public final class Gfx {
          flush();
       }
 
+      T_FONT[textCount] = font;
       T_TEXT[textCount] = text;
       T_X[textCount] = x;
       T_Y[textCount] = y;
       T_COLOR[textCount] = c;
-      T_WEIGHT[textCount] = weight;
       textCount++;
    }
 
-   public static void text(String text, float x, float y, int color) {
-      text(text, x, y, color, Fonts.MEDIUM);
-   }
-
-   public static void textRight(String text, float right, float y, int color, int weight) {
-      text(text, right - (float)Fonts.width(text, weight), y, color, weight);
-   }
-
-   public static void textCentered(String text, float centerX, float y, int color, int weight) {
-      text(text, centerX - (float)Fonts.width(text, weight) / 2.0F, y, color, weight);
-   }
-
-   /** Y that vertically centres a line of text inside a box. */
-   public static float textY(float y, float height) {
-      return y + (height - 8.0F) / 2.0F;
+   public static void textCentered(SculkFont font, String text, float centerX, float y, int color) {
+      text(font, text, centerX - (float)font.width(text) * 0.5F, y, color);
    }
 }

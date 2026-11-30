@@ -73,6 +73,14 @@ public final class ConfigManager {
       return true;
    }
 
+   public static boolean deleteNamed(String name) {
+      try {
+         return Files.deleteIfExists(CONFIGS.resolve(clean(name) + ".json"));
+      } catch (IOException error) {
+         return false;
+      }
+   }
+
    public static String clean(String name) {
       return name == null ? "" : name.trim().replaceAll("[^A-Za-z0-9_\\-]", "");
    }
