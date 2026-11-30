@@ -89,9 +89,11 @@ public final class Gfx {
          try {
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();
+            RenderSystem.disableCull();
             RenderSystem.setShader(GameRenderer::getPositionColorProgram);
             BufferRenderer.drawWithGlobalProgram(buf.end());
          } finally {
+            RenderSystem.enableCull();
             RenderSystem.disableBlend();
             buf = null;
          }
@@ -128,11 +130,13 @@ public final class Gfx {
             if (any) {
                RenderSystem.enableBlend();
                RenderSystem.defaultBlendFunc();
+               RenderSystem.disableCull();
                RenderSystem.setShader(GameRenderer::getPositionTexColorProgram);
                RenderSystem.setShaderTexture(0, font.texture());
                try {
                   BufferRenderer.drawWithGlobalProgram(textBuf.end());
                } finally {
+                  RenderSystem.enableCull();
                   RenderSystem.disableBlend();
                   textBuf = null;
                }
