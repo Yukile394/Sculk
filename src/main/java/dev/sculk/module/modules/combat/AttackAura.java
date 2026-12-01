@@ -69,6 +69,17 @@ public final class AttackAura extends Module {
    private final BooleanSetting noEating = new BooleanSetting("Pause Eating", true).describe("Do not attack while eating or drinking");
    private final BooleanSetting noUsing = new BooleanSetting("Pause Using Item", false).describe("Do not attack while using any item");
    private final BooleanSetting noGliding = new BooleanSetting("Pause Gliding", false).describe("Do not attack while flying with an elytra");
+   // server-side check safety (all modes)
+   private final BooleanSetting strictUse = new BooleanSetting("Vanilla Use Check", true).describe("Never attack while using or blocking with any item (a vanilla client cannot do this)");
+   private final NumberSetting hitboxMargin = new NumberSetting("Hitbox Margin", 0.03, -0.1, 0.2, 0.005).describe("Aim ray must hit the hitbox shrunk by this much. Negative expands it. Uncalibrated");
+   private final NumberSetting reachMargin = new NumberSetting("Reach Margin", 0.1, 0.0, 0.5, 0.01).describe("Ray distance must stay this far under the attack range (half of the target's last tick of movement is added). Uncalibrated");
+   private final NumberSetting intervalJitter = new NumberSetting("Interval Jitter", 2.0, 1.0, 4.0, 1.0).describe("Random extra ticks (0..N) added after each hit so the hit timing is not constant. Keep at 1 or more. Not used by SpookyTime");
+   private final NumberSetting maxAimAngle = new NumberSetting("Max Aim Angle", 15.0, 1.0, 40.0, 1.0).describe("Horizontal angle (yaw only) between the look vector and the target, required in addition to the 3D ray hit. Keep below 20 degrees. Uncalibrated");
+   private final NumberSetting pitchYawFloor = new NumberSetting("Rotation Axis Floor", 0.25, 0.0, 2.0, 0.05).describe("Minimum pitch change enforced whenever yaw changes by more than this, and vice versa, so one axis is never sent as an exact 0 while the other moves. 0 disables it");
+   // Grim mode
+   private final NumberSetting aimLead = new NumberSetting("Grim Aim Lead", 3.0, 0.0, 6.0, 1.0).describe("Grim mode: ticks before the next hit at which the rotation starts moving to the target");
+   private final NumberSetting maxYawStep = new NumberSetting("Grim Max Yaw Step", 40.0, 5.0, 180.0, 1.0).describe("Grim mode: largest yaw change per tick. Uncalibrated");
+   private final NumberSetting maxPitchStep = new NumberSetting("Grim Max Pitch Step", 15.0, 2.0, 25.0, 1.0).describe("Grim mode: largest pitch change per tick. Uncalibrated");
 
    private Entity target;
    /** Nursultan R3: ticks left with the forward key forced off (Default sprint mode). */
@@ -78,8 +89,8 @@ public final class AttackAura extends Module {
    private int sinceHit = 100;
    private int hits;
    private int targetId = Integer.MIN_VALUE;
-   // Grim
-   private boolean grimStep;
+   /** Random extra ticks added to the hit interval, rolled again after every hit. */
+   private int intervalExtra;
    // HW
    private int hwCounter;
    // SpookyTime
@@ -90,7 +101,8 @@ public final class AttackAura extends Module {
       super("AttackAura", "Automatically targets and attacks entities", Category.COMBAT);
       this.addSettings(new Setting[]{this.players, this.mobs, this.villagers, this.invisible, this.naked, this.bot, this.mode, this.moveFix,
          this.sort, this.crit, this.sprint, this.fov, this.additionalRange, this.aimRange, this.throughWalls, this.shieldBreak,
-         this.autoMace, this.cooldown, this.noEating, this.noUsing, this.noGliding});
+         this.autoMace, this.cooldown, this.noEating, this.noUsing, this.noGliding,
+         this.strictUse, this.hitboxMargin, this.reachMargin, this.intervalJitter, this.maxAimAngle, this.pitchYawFloor, this.aimLead, this.maxYawStep, this.maxPitchStep});
    }
 
    public Entity currentTarget() {
@@ -116,7 +128,7 @@ public final class AttackAura extends Module {
       this.sinceHit = 100;
       this.hits = 0;
       this.targetId = Integer.MIN_VALUE;
-      this.grimStep = false;
+      this.intervalExtra = 0;
       this.hwCounter = 0;
       this.spookyMiss = 0;
       this.spooky.reset();
@@ -199,6 +211,10 @@ public final class AttackAura extends Module {
          return true;
       }
 
+      if (this.strictUse.get() && this.mc.player.isUsingItem()) {
+         return true;
+      }
+
       if (this.mc.player.isUsingItem()) {
          if (this.noUsing.get()) {
             return true;
@@ -218,14 +234,25 @@ public final class AttackAura extends Module {
       return false;
    }
 
-   /** Ticks that have to pass between two hits. SpookyTime adds 3 on every 4th hit. */
-   private int interval() {
+   /** Fixed part of the hit interval. SpookyTime adds 3 on every 4th hit. */
+   private int baseInterval() {
       int base = 10;
       if (this.mode.getValue() == AttackAura.Mode.SpookyTime && this.hits % 4 == 0) {
          base += 3;
       }
 
       return base;
+   }
+
+   /** Ticks that have to pass between two hits: the fixed part plus the jitter rolled after the last hit. */
+   private int interval() {
+      return this.baseInterval() + this.intervalExtra;
+   }
+
+   private void rollInterval() {
+      int jitter = (int)Math.round(this.intervalJitter.getValue());
+      boolean enabled = jitter > 0 && this.mode.getValue() != AttackAura.Mode.SpookyTime;
+      this.intervalExtra = enabled ? ThreadLocalRandom.current().nextInt(jitter + 1) : 0;
    }
 
    /** Nursultan class11315.y(): the surroundings allow a critical hit at all. */
@@ -284,7 +311,7 @@ public final class AttackAura extends Module {
          }
       }
 
-      if (this.mode.getValue() == AttackAura.Mode.SpookyTime && this.interval() == 13) {
+      if (this.mode.getValue() == AttackAura.Mode.SpookyTime && this.baseInterval() == 13) {
          Box up = this.mc.player.getBoundingBox().offset(0.0, 0.1F, 0.0);
          Box down = this.mc.player.getBoundingBox().offset(0.0, -0.5, 0.0);
          boolean above = this.mc.world.getBlockCollisions(this.mc.player, up).iterator().hasNext();
@@ -413,6 +440,7 @@ public final class AttackAura extends Module {
 
       this.sinceHit = 0;
       this.hits++;
+      this.rollInterval();
       if (this.mode.getValue() == AttackAura.Mode.SpookyTime) {
          // SpookyTime always drops sprint for 12 ticks after a hit
          this.r4 = 12;
@@ -484,7 +512,24 @@ public final class AttackAura extends Module {
       float gcd = this.mouseStep();
       float yaw = this.snap(yawStep, gcd);
       float pitch = this.snap(pitchStep, gcd);
-      RotationManager.set(this.mc.player.getYaw() + yaw, this.mc.player.getPitch() + pitch, smoothBack, this.effectiveMoveFix() == AttackAura.MoveFix.Lite);
+      float floor = this.pitchYawFloor.getFloat();
+      if (floor > 0.0F && gcd > 0.0F) {
+         // the floor itself has to be a whole number of mouse steps, otherwise the nudged axis falls off the sensitivity grid
+         floor = Math.max(gcd, (float)Math.ceil(floor / gcd) * gcd);
+         // Vulcan's AimA/AimD/AimE/AimF/AimG flag a tick where one axis moves clearly and the other is exactly (or
+         // near float-noise) zero. If one axis is moving and the other rounded to under the floor, nudge it up to
+         // the floor instead of leaving it at 0 or at a float remainder that prints in scientific notation.
+         if (Math.abs(yaw) >= 0.5F && Math.abs(pitch) < floor) {
+            pitch = pitch == 0.0F ? floor : Math.copySign(floor, pitch);
+         }
+
+         if (Math.abs(pitch) >= floor && Math.abs(yaw) < floor) {
+            yaw = yaw == 0.0F ? floor : Math.copySign(floor, yaw);
+         }
+      }
+
+      float newPitch = MathHelper.clamp(this.mc.player.getPitch() + pitch, -90.0F, 90.0F);
+      RotationManager.set(this.mc.player.getYaw() + yaw, newPitch, smoothBack, this.effectiveMoveFix() == AttackAura.MoveFix.Lite);
    }
 
    /** Keeps the current aim rotation for this tick. */
@@ -530,6 +575,11 @@ public final class AttackAura extends Module {
       double reach = this.attackRange();
       double range = ready || m == AttackAura.Mode.HW ? reach : this.trackRange();
       Vec3d point = m == AttackAura.Mode.SpookyTime ? this.spookyPoint(entity, eye) : this.hitboxPoint(entity, eye, range);
+      if (m == AttackAura.Mode.Grim) {
+         // surface points sit on the edge of the hitbox; pull the aim inside so mouse-grid rounding and a lagging target position still hit
+         point = point.lerp(entity.getBoundingBox().getCenter(), 0.35);
+      }
+
       Rotation wanted = RotationUtils.direction(this.mc.player, point);
       float dYaw = MathHelper.wrapDegrees((float)wanted.yaw() - this.mc.player.getYaw());
       float dPitch = (float)wanted.pitch() - this.mc.player.getPitch();
@@ -553,22 +603,27 @@ public final class AttackAura extends Module {
             this.applyStep(yawStep, pitchStep, true);
          }
          case Grim -> {
-            if (this.sinceHit > 1 && !ready) {
-               this.grimStep = true;
+            // idle: keep the camera rotation until the next hit is close
+            boolean approaching = ready || this.sinceHit >= this.interval() - (int)Math.round(this.aimLead.getValue());
+            if (this.sinceHit <= 3 || !approaching) {
                this.hold();
                return;
             }
 
+            // already on target and allowed to hit: do not move
             if (ready && this.facing(entity, eye)) {
-               this.grimStep = false;
                this.hold();
                return;
             }
 
-            float step = this.grimStep ? uniform(7.0F, 13.0F) : 0.0F;
-            float yawStep = ready ? dYaw : step;
-            float pitchStep = ready ? dPitch : (this.mc.player.getPitch() > 0.0F ? -step : step);
-            this.applyStep(yawStep, pitchStep, false);
+            // approach over several ticks: a share of the remaining angle each tick, capped, with small noise that fades near the target
+            float maxY = this.maxYawStep.getFloat() * uniform(0.85F, 1.0F);
+            float maxP = this.maxPitchStep.getFloat() * uniform(0.85F, 1.0F);
+            float noiseY = Math.abs(dYaw) > 1.0F ? gauss(0.3F) : 0.0F;
+            float noiseP = Math.abs(dPitch) > 1.0F ? gauss(0.15F) : 0.0F;
+            float yawStep = MathHelper.clamp(dYaw * uniform(0.6F, 0.85F), -maxY, maxY) + noiseY;
+            float pitchStep = MathHelper.clamp(dPitch * uniform(0.5F, 0.75F), -maxP, maxP) + noiseP;
+            this.applyStep(yawStep, pitchStep, true);
          }
          case SpookyTime -> {
             // the planner always runs with the idle profile, the hit is verified separately
@@ -690,16 +745,49 @@ public final class AttackAura extends Module {
       return hit.getType() != HitResult.Type.MISS;
    }
 
+   /**
+    * True when the current look ray hits the target's hitbox, shrunk by Hitbox Margin, at a distance of at most
+    * attack range - Reach Margin - half of the target's last tick of horizontal movement, AND the horizontal
+    * angle between the look vector and the target is within Max Aim Angle (Vulcan HitboxA/HitboxB check the
+    * same horizontal angle, in radians and degrees respectively, against max-angle; this keeps clear margin
+    * under both without the exact config numbers).
+    */
    private boolean facing(Entity entity, Vec3d eye) {
       Vec3d look = this.mc.player.getRotationVec(1.0F);
-      double reach = this.attackRange() + 0.5;
-      Box box = entity.getBoundingBox().expand(0.1);
+      double targetStep = Math.hypot(entity.getX() - entity.prevX, entity.getZ() - entity.prevZ);
+      double maxDistance = Math.max(0.0, this.attackRange() - this.reachMargin.getValue() - targetStep * 0.5);
+      double rayLength = this.attackRange() + 0.5;
+      Box box = entity.getBoundingBox().contract(this.hitboxMargin.getValue());
       if (box.contains(eye)) {
          return true;
       }
 
-      Optional<Vec3d> hit = box.raycast(eye, eye.add(look.x * reach, look.y * reach, look.z * reach));
-      return hit.isPresent();
+      Optional<Vec3d> hit = box.raycast(eye, eye.add(look.x * rayLength, look.y * rayLength, look.z * rayLength));
+      if (hit.isEmpty() || eye.distanceTo(hit.get()) > maxDistance) {
+         return false;
+      }
+
+      return this.horizontalAimAngle(entity, eye) <= this.maxAimAngle.getValue();
+   }
+
+   /** Horizontal-only angle (degrees) between the look vector and the vector to the target's center, Y ignored. */
+   private double horizontalAimAngle(Entity entity, Vec3d eye) {
+      Vec3d center = entity.getBoundingBox().getCenter();
+      double toX = center.x - eye.x;
+      double toZ = center.z - eye.z;
+      double toLen = Math.hypot(toX, toZ);
+      if (toLen < 1.0E-4) {
+         return 0.0;
+      }
+
+      Vec3d look = this.mc.player.getRotationVec(1.0F);
+      double lookLen = Math.hypot(look.x, look.z);
+      if (lookLen < 1.0E-4) {
+         return 180.0;
+      }
+
+      double dot = MathHelper.clamp((toX * look.x + toZ * look.z) / (toLen * lookLen), -1.0, 1.0);
+      return Math.toDegrees(Math.acos(dot));
    }
 
    // ------------------------------------------------------------- spooky-time
