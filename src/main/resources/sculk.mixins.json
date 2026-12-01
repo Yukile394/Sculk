@@ -15,7 +15,8 @@
     "Mixin9",
     "Mixin10",
     "Mixin11",
-    "Mixin13"
+    "Mixin13",
+    "Mixin14"
   ],
   "injectors": {
     "defaultRequire": 1

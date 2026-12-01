@@ -56,3 +56,7 @@ Bootstrap'i `force` ile tekrar çalıştırmak `src/main/java` içindeki elle d�
 - Font: Inter (Regular / Medium / SemiBold) bitmap olarak gomulu (`assets/sculk/font/inter_*`), FreeType gerektirmez. Yuklenemezse vanilla fonta duser. F9 = AUTO / VANILLA / CUSTOM.
 - Arka plan gorseli: `assets/sculk/textures/gui/alya.png` veya `config/sculk/background.png|jpg`. Bir kez yuklenir, texture olarak cache'lenir, hata olursa gorselsiz devam eder.
 - Kar, blur ve Zeltrix paneli kaldirildi. Cizim `render/Gfx.java` ile tek batch.
+
+- AutoFirework, eski ElytraBooster (Nursultan/Sculk) ve ElytraMath kaldırıldı. Eski ElytraTarget **SilentElytraTarget** adıyla duruyor (mantık aynı).
+- ZeltrixWare'den portlandı: **ElytraBooster** (Combat; Boost, Max Speed; `Mixin14` ile FireworkRocketEntity.tick öncesi/sonrası hız farkını çarpar), **ElytraTarget** (Combat; Draw Box, Box Color, Overshoot, Distance, Sort, Predict, Predict Ticks, Predict Length, Drive Boost) ve **ElytraHelper** (Misc; SwitchButton, FireWorkButton, FireWorkMode Normal/Silent/Legit/HvH, AutoFirework, Legit Key, SlotReturn, Delay, Delay-Bypass, Overshoot, Swing, Fake Rotation, Predict ayarları).
+- Port notları: Sculk'ta Movement/Player kategorisi yok (Booster/Target = Combat, Helper = Misc). ElytraTarget'ın hedef sıralaması Zeltrix Aura.Sort yerine kendi "Sort" ayarını kullanır. ElytraHelper'daki Swing sonrası Aura saldırısı ve sunucu TPS gecikme ölçeklemesi portlanmadı.
