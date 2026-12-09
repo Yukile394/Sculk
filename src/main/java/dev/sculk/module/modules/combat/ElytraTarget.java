@@ -9,6 +9,7 @@ import dev.sculk.module.setting.ModeSetting;
 import dev.sculk.module.setting.NumberSetting;
 import dev.sculk.render.NsrEsp;
 import dev.sculk.util.Friends;
+import dev.sculk.util.MouseQuantizer;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.render.BufferBuilder;
@@ -32,6 +33,7 @@ import org.joml.Matrix4f;
  * blends the player's velocity towards that point while gliding. Draws the predicted point as a box.
  */
 public final class ElytraTarget extends Module implements WorldRenderable {
+   public enum Steer { Velocity, Look }
    public enum Sort { LowestDistance, HighestDistance, LowestHealth, HighestHealth, LowestDurability, HighestDurability, FOV }
 
    private final BooleanSetting drawBox = new BooleanSetting("Draw Box", true);
@@ -43,18 +45,23 @@ public final class ElytraTarget extends Module implements WorldRenderable {
    private final NumberSetting predictTicks = new NumberSetting("Predict Ticks", 10.0, 1.0, 50.0, 1.0);
    private final NumberSetting predictLength = new NumberSetting("Predict Length", 2.0, 1.0, 20.0, 1.0);
    private final NumberSetting driveBoost = new NumberSetting("Drive Boost", 1.5, 0.1, 5.0, 0.1);
+   private final ModeSetting<Steer> steer = new ModeSetting<>("Steering", Steer.Velocity)
+      .describe("Velocity = rewrite the velocity vector (original). Look = turn the real camera toward the target and let elytra physics do the rest");
+   private final NumberSetting maxTurn = new NumberSetting("Max Turn", 25.0, 2.0, 90.0, 1.0)
+      .describe("Steering Look only: largest yaw/pitch change per tick in degrees. Uncalibrated");
 
    public static PlayerEntity target = null;
    public static Vec3d predictedPos = null;
 
    private World lastWorld;
    private int predictTimer = 0;
+   private final MouseQuantizer quantizer = new MouseQuantizer();
    private double currentOverrun = 0.0;
 
    public ElytraTarget() {
       super("ElytraTarget", "Chases and predicts gliding players (ZeltrixWare port)", Category.COMBAT);
       this.addSettings(this.drawBox, this.boxColor, this.overshoot, this.distance, this.sort, this.predict, this.predictTicks,
-         this.predictLength, this.driveBoost);
+         this.predictLength, this.driveBoost, this.steer, this.maxTurn);
    }
 
    @Override
@@ -72,6 +79,22 @@ public final class ElytraTarget extends Module implements WorldRenderable {
       predictedPos = null;
       this.predictTimer = 0;
       this.currentOverrun = 0.0;
+      this.quantizer.reset();
+   }
+
+   /** Yaw and pitch (degrees, Minecraft convention) that point from one position to another. Pure, no game state. */
+   public static float[] anglesTo(Vec3d from, Vec3d to) {
+      Vec3d d = to.subtract(from);
+      double horizontal = Math.sqrt(d.x * d.x + d.z * d.z);
+      float yaw = (float)Math.toDegrees(Math.atan2(-d.x, d.z));
+      float pitch = (float)-Math.toDegrees(Math.atan2(d.y, horizontal));
+      return new float[]{yaw, pitch};
+   }
+
+   /** Moves a angle toward a wanted angle by at most maxStep degrees. Pure. */
+   public static float stepToward(float current, float wanted, float maxStep) {
+      float delta = MathHelper.wrapDegrees(wanted - current);
+      return current + MathHelper.clamp(delta, -maxStep, maxStep);
    }
 
    private static Vec3d prevPos(Entity e) {
@@ -133,7 +156,17 @@ public final class ElytraTarget extends Module implements WorldRenderable {
             speed = 1.0;
          }
 
-         if (dir.lengthSquared() > 0.5) {
+         if (this.steer.getValue() == Steer.Look) {
+            // no velocity write: heading only changes through the look direction, which elytra physics and the server both see
+            if (dir.lengthSquared() > 0.5) {
+               float[] wanted = anglesTo(player.getEyePos(), predictedPos);
+               float limit = this.maxTurn.getFloat();
+               float yaw = this.quantizer.yaw(player.getYaw(), stepToward(player.getYaw(), wanted[0], limit));
+               float pitch = this.quantizer.pitch(player.getPitch(), stepToward(player.getPitch(), wanted[1], limit));
+               player.setYaw(yaw);
+               player.setPitch(pitch);
+            }
+         } else if (dir.lengthSquared() > 0.5) {
             Vec3d dirNorm = dir.normalize();
             double blend = Math.min(1.0, dir.length() / 3.0);
             player.setVelocity(currentVel.multiply(1.0 - blend).add(dirNorm.multiply(speed * blend)));
