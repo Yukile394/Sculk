@@ -15,7 +15,7 @@ public final class ElytraBooster extends Module {
    private static final double STABLE_COS = Math.cos(Math.toRadians(20.0));
 
    private final NumberSetting boost = new NumberSetting("Boost", 1.0, 0.0, 2.0, 0.05);
-   private final NumberSetting maxSpeed = new NumberSetting("Max Speed", 3.5, 1.0, 8.0, 0.1);
+   private final NumberSetting maxSpeed = new NumberSetting("Max Speed", 1.5, 1.0, 8.0, 0.1);
 
    private Vec3d capturedVelocity = null;
    private Vec3d lastHeading = null;
